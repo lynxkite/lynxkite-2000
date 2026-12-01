@@ -32,12 +32,15 @@ async function mockAssistant(page: Page) {
   return requests;
 }
 
+async function openAssistant(page: Page) {
   await workspace.openBar();
   await page.getByRole("tab", { name: "Chat" }).click();
-  const editor = page.locator(".assistant-editor");
-  await expect(editor).toBeVisible();
-  await editor.click();
-  await page.keyboard.type("hello");
+  await expect(page.locator(".assistant-editor")).toBeVisible();
+}
+
+async function sendPrompt(page: Page, prompt: string) {
+  await page.locator(".assistant-editor").click();
+  await page.keyboard.type(prompt);
   await page.getByRole("button", { name: "Send" }).click();
 }
 
@@ -100,8 +103,14 @@ test("users without write access can only use Ask mode", async () => {
   const requests = await mockAssistant(page);
   try {
     await page.reload();
-    await expect(page.getByText("Read-only")).toBeVisible();
-    await openAssistant(page);
+    // The canvas is only shown after the permissions have loaded.
+    await expect(page.locator(".workspace.read-only .react-flow")).toBeVisible({
+      timeout: 15000,
+    });
+    // The assistant is the only panel, so it is shown without tabs.
+    await workspace.openBar();
+    await expect(page.locator(".assistant-editor")).toBeVisible();
+    await expect(page.getByRole("tablist")).toHaveCount(0);
     await expect(page.getByRole("radio", { name: "Ask" })).toBeChecked();
     await expect(page.getByRole("radio", { name: "Agent" })).toBeDisabled();
     await sendPrompt(page, "what does this do?");

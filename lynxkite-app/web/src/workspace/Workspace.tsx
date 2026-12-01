@@ -144,6 +144,8 @@ function LynxKiteFlow() {
   const [iconized, setIconized] = useState(reactFlow.getZoom() < ICONIZE_THRESHOLD);
   const permissions = useFolderPermissions(path);
   const canWrite = isStatic ? false : permissions.write;
+  // Users without write access only get the assistant, which works in Ask mode for them.
+  const panel: SidePanel = canWrite ? activePanel : "assistant";
   // Conditional useFoo hooks are safe here because isStatic never changes.
   // biome-ignore-start lint/correctness/useHookAtTopLevel: isStatic is static
   const crdt: CRDTWorkspace = isStatic
@@ -743,16 +745,7 @@ function LynxKiteFlow() {
           onDrop={canWrite ? onDrop : undefined}
           ref={reactFlowContainer}
         >
-          {!isStatic && (
-            <>
-              <title>{shortPath}</title>
-              <div className="workspace-title">
-                {!canWrite && !permissions.isLoading && (
-                  <span className="badge badge-ghost">Read-only</span>
-                )}
-              </div>
-            </>
-          )}
+          {!isStatic && <title>{shortPath}</title>}
           {workspaceReady && workspace ? (
             <LynxKiteState.Provider value={workspaceContextValue}>
               <LynxKiteNodeState.Provider value={nodeStateContextValue}>
@@ -859,37 +852,40 @@ function LynxKiteFlow() {
                     </Tooltip>
                   </div>
                   <WorkspaceProgress path={path} enabled={Boolean(crdt?.ws)} />
-                  {canWrite && crdt?.ws && (
+                  {crdt?.ws && (
                     <>
-                      <div className="rail-tabs" role="tablist">
-                        <RailTab
-                          doc="Boxes: click or drag a box to add it"
-                          label="Boxes"
-                          active={activePanel === "boxes"}
-                          onClick={() => setActivePanel("boxes")}
-                        >
-                          <BoxesIcon />
-                        </RailTab>
-                        {config.assistant_available && (
+                      {/* Read-only users only have the assistant, so they need no tabs. */}
+                      {canWrite && (
+                        <div className="rail-tabs" role="tablist">
                           <RailTab
-                            doc="Chat with the assistant"
-                            label="Chat"
-                            active={activePanel === "assistant"}
-                            onClick={() => setActivePanel("assistant")}
+                            doc="Boxes: click or drag a box to add it"
+                            label="Boxes"
+                            active={panel === "boxes"}
+                            onClick={() => setActivePanel("boxes")}
                           >
-                            <RobotIcon />
+                            <BoxesIcon />
                           </RailTab>
-                        )}
-                        <RailTab
-                          doc="Run controls, editing tools and settings"
-                          label="Others"
-                          active={activePanel === "others"}
-                          onClick={() => setActivePanel("others")}
-                        >
-                          <SettingsIcon />
-                        </RailTab>
-                      </div>
-                      {activePanel === "boxes" && (
+                          {config.assistant_available && (
+                            <RailTab
+                              doc="Chat with the assistant"
+                              label="Chat"
+                              active={panel === "assistant"}
+                              onClick={() => setActivePanel("assistant")}
+                            >
+                              <RobotIcon />
+                            </RailTab>
+                          )}
+                          <RailTab
+                            doc="Run controls, editing tools and settings"
+                            label="Others"
+                            active={panel === "others"}
+                            onClick={() => setActivePanel("others")}
+                          >
+                            <SettingsIcon />
+                          </RailTab>
+                        </div>
+                      )}
+                      {panel === "boxes" && (
                         <div className="rail-panel boxes-panel">
                           {categoryHierarchy ? (
                             <div className="node-search">
@@ -906,18 +902,19 @@ function LynxKiteFlow() {
                           )}
                         </div>
                       )}
-                      {activePanel === "assistant" && config.assistant_available && (
+                      {panel === "assistant" && config.assistant_available && (
                         <div className="rail-panel">
                           <Suspense fallback={<aside className="assistant-panel" />}>
                             <Assistant
                               crdtWorkspace={crdt}
                               selectedNodeIds={crdt.selectedNodeIds}
                               workspacePath={path}
+                              canWrite={canWrite}
                             />
                           </Suspense>
                         </div>
                       )}
-                      {activePanel === "others" && (
+                      {panel === "others" && (
                         <>
                           <div className="rail-section">
                             <div className="rail-section-title">Run</div>

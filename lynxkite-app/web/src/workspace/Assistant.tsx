@@ -42,9 +42,9 @@ const MODES: {
     mode: "ask",
     label: "Ask",
     icon: MessageQuestionIcon,
-    tooltip: "Ask questions about the workspace. Ask mode cannot make changes.",
+    tooltip: "Ask questions about the workspace or LynxKite.",
     placeholder:
-      "Ask questions about the workspace. Ask mode cannot make changes and does not save the conversation.",
+      "Ask questions about the workspace. Ask mode cannot make changes to the workspace.",
   },
   {
     mode: "agent",
