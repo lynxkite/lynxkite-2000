@@ -32,14 +32,12 @@ async function mockAssistant(page: Page) {
   return requests;
 }
 
-async function openAssistant(page: Page) {
-  await page.locator('[data-tooltip-html*="Toggle assistant"] button').click();
-  await expect(page.locator(".assistant-editor")).toBeVisible();
-}
-
-async function sendPrompt(page: Page, prompt: string) {
-  await page.locator(".assistant-editor").click();
-  await page.keyboard.type(prompt);
+  await workspace.openBar();
+  await page.getByRole("tab", { name: "Chat" }).click();
+  const editor = page.locator(".assistant-editor");
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await page.keyboard.type("hello");
   await page.getByRole("button", { name: "Send" }).click();
 }
 
