@@ -162,39 +162,6 @@ svg {
     }
   }
 
-  .workspace-title {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    z-index: 5;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    max-width: calc(100% - 16px);
-    padding: 2px 14px 2px 4px;
-    border-radius: 8px;
-    background: var(--navy-800);
-    color: var(--accent);
-
-    &:empty {
-      display: none;
-    }
-
-    .ws-name {
-      font-size: 1.3em;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      color: white;
-    }
-
-    .logo img {
-      height: 2em;
-      margin: 4px;
-    }
-  }
-
   /* Header of the code editor page. */
   .top-bar {
     display: flex;
@@ -971,7 +938,8 @@ svg {
   gap: 8px;
 
   .assistant-editor {
-    min-height: 72px;
+    /* Three lines, so the box keeps its size when the Ask and Agent placeholders wrap differently. */
+    min-height: calc(3lh + 12px);
     max-height: 220px;
     padding: 5px 10px;
     border-radius: 10px;
@@ -983,6 +951,68 @@ svg {
     content: attr(data-placeholder);
     color: color-mix(in oklab, currentColor 50%, transparent);
     pointer-events: none;
+  }
+}
+
+/* Segmented control, styled like the rail tabs above it. */
+.assistant-mode {
+  align-self: flex-start;
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 6px;
+  background: var(--accent-fill);
+}
+
+.assistant-mode-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+
+  /* The native radio covers the whole option, so clicks and keyboard focus go to it. */
+  input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+
+  svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  &:hover:not(.is-active, .is-disabled) {
+    background: var(--accent-fill);
+    color: var(--text-on-navy);
+  }
+
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  &.is-active {
+    background: var(--accent);
+    color: var(--navy-800);
+  }
+
+  &.is-disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
   }
 }
 
