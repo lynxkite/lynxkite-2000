@@ -35,3 +35,22 @@ def test_joblib_does_not_deduplicate(tmp_path):
 
 def test_joblib_deduplicated_deduplicates(tmp_path):
     asyncio.run(run_test(joblib_deduplicated.Memory(tmp_path), 1))
+
+
+def test_joblib_deduplicated_unhashable_args(tmp_path):
+    # Real op inputs (Bundle, DataFrame) are not hashable. Neither are lists.
+    memory = joblib_deduplicated.Memory(tmp_path)
+    call_count = 0
+
+    @memory.cache
+    async def total(values):
+        nonlocal call_count
+        call_count += 1
+        await asyncio.sleep(0.1)
+        return sum(values)
+
+    async def run():
+        return await asyncio.gather(total([1, 2]), total([1, 2]))
+
+    assert asyncio.run(run()) == [3, 3]
+    assert call_count == 1
