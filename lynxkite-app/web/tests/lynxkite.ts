@@ -255,7 +255,7 @@ export class Workspace {
   }
 
   async expectErrorFree() {
-    await expect(this.getBoxes().locator("text=⚠️").first()).not.toBeVisible();
+    await expect(this.getBoxes().locator(".error")).toHaveCount(0);
   }
 
   async close() {
