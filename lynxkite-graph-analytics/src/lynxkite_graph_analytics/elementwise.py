@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import inspect
 import typing
 import pandas as pd
@@ -86,6 +87,7 @@ def elementwise(
 
         if inspect.iscoroutinefunction(func) or is_lim or concurrency > 1:
 
+            @functools.wraps(func)
             async def async_wrapper(
                 self: OpContext,
                 bundle: Bundle,
@@ -102,9 +104,10 @@ def elementwise(
                     concurrency=concurrency,
                 )
 
-            setattr(async_wrapper, "__signature__", public_signature)
+            async_wrapper.__signature__ = public_signature
             return async_wrapper
 
+        @functools.wraps(func)
         def sync_wrapper(self: OpContext, bundle: Bundle, **kwargs) -> Bundle:
             selected_input_table = kwargs[input_table]
             if max(concurrency, execution_parallelism(self) if execution_parallelism else 1) > 1:
@@ -128,7 +131,7 @@ def elementwise(
                 desc=desc,
             )
 
-        setattr(sync_wrapper, "__signature__", public_signature)
+        sync_wrapper.__signature__ = public_signature
         return sync_wrapper
 
     return decorator if func is None else decorator(func)
