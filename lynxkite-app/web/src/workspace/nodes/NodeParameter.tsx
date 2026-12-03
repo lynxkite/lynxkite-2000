@@ -243,7 +243,9 @@ export default function NodeParameter({ name, value, meta, data, setParam }: Nod
   ) : meta?.type?.type === BOOLEAN ? (
     <div className="form-control">
       <label className="label cursor-pointer checkbox-param">
-        {name.replace(/_/g, " ")}
+        <Tooltip doc={doc}>
+          <span>{name.replace(/_/g, " ")}</span>
+        </Tooltip>
         <input
           className="checkbox"
           type="checkbox"

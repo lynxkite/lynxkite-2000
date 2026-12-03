@@ -44,7 +44,7 @@ export class Workspace {
     await this.openMore();
     const envSelect = this.page.locator('select[name="workspace-env"]');
     if (!(await envSelect.isVisible())) {
-      await this.page.locator('[data-tooltip-html*="Settings:"] button').click();
+      await this.page.locator('[data-tooltip-content*="Settings:"] button').click();
     }
   }
 
@@ -105,7 +105,7 @@ export class Workspace {
     await this.openBar();
     const search = this.page.locator(".boxes-panel .node-search input");
     if (!(await search.isVisible())) {
-      await this.page.locator('[data-tooltip-html*="Boxes:"] button').click();
+      await this.page.locator('[data-tooltip-content*="Boxes:"] button').click();
     }
     await expect(search).toBeVisible();
   }

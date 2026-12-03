@@ -1,6 +1,6 @@
 // Test the execution of the example workspaces
 import type { Page } from "@playwright/test";
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { Splash } from "./lynxkite";
 
 const WORKSPACES = ["Airlines demo", "Image processing", "NetworkX demo"];
@@ -21,6 +21,25 @@ for (const name of WORKSPACES) {
     await ws.expectErrorFree();
   });
 }
+
+test("Operation and parameter docs show in tooltips", async ({ page }) => {
+  const ws = await openWorkspace(page, "Multi-output demo");
+  const box = ws.boxByTitle("Multi-output example");
+  const tooltip = page.locator("#tooltip-global");
+
+  await box.locator.locator(".title").hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText(
+    "Returns two outputs. Also demonstrates Numpy-style docstrings.",
+  );
+  await tooltip.hover();
+  await page.waitForTimeout(400);
+  await expect(tooltip).toBeVisible();
+
+  await box.locator.locator(".param-name").filter({ hasText: "a limit" }).hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toContainText('Number of elements in output "one".');
+});
 
 test("Model use", async ({ page }) => {
   test.setTimeout(60000);
