@@ -254,8 +254,8 @@ export class Workspace {
     await request;
   }
 
-  async expectErrorFree() {
-    await expect(this.getBoxes().locator(".error")).toHaveCount(0);
+  async expectErrorFree(opts?: { timeout?: number }) {
+    await expect(this.getBoxes().locator(".error")).toHaveCount(0, opts);
   }
 
   async close() {
