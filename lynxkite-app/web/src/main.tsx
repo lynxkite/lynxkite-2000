@@ -1,5 +1,6 @@
 import { lazy, type ReactElement, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import Markdown from "react-markdown";
 import { Tooltip as ReactTooltip } from "react-tooltip";
 import "@fontsource/inter";
 import "@fontsource/inter/500.css";
@@ -128,7 +129,16 @@ async function bootstrap() {
   root.render(
     <StrictMode>
       <RouterProvider router={router} />
-      <ReactTooltip id="tooltip-global" opacity={1} />
+      <ReactTooltip
+        id="tooltip-global"
+        opacity={1}
+        delayHide={300}
+        clickable
+        positionStrategy="fixed"
+        render={({ content }) =>
+          typeof content === "string" ? <Markdown>{content}</Markdown> : content
+        }
+      />
     </StrictMode>,
   );
 }
