@@ -20,8 +20,11 @@ test("missing parameter", async () => {
   await workspace.addBox("NetworkX › Generators › Directed › Scale-free graph");
   const graphBox = workspace.getBox("Scale-free graph 1");
   await expect(graphBox.locator(".error")).toHaveText("n is unset.");
+  // Make sure expectErrorFree() actually detects errors.
+  await expect(workspace.expectErrorFree({ timeout: 1000 })).rejects.toThrow();
   await graphBox.getByLabel("n", { exact: true }).fill("10");
   await expect(graphBox.locator(".error")).not.toBeVisible();
+  await workspace.expectErrorFree();
 });
 
 test("unknown operation", async () => {
