@@ -57,6 +57,31 @@ test("Copy-paste normal text", async () => {
   await expect(graphBox2.getByLabel("n", { exact: true })).toHaveValue("10");
 });
 
+test("Copy selected text in a box", async () => {
+  await workspace.addBox("NetworkX › Generators › Directed › Scale-free graph");
+  const graphBox = workspace.getBox("Scale-free graph 1");
+  const error = graphBox.locator(".error-line");
+  await expect(error).toHaveText("n is unset.");
+  await workspace.selectBox("Scale-free graph 1");
+  await error.selectText();
+  await workspace.copySelection();
+  await expect
+    .poll(() => workspace.page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("n is unset.");
+
+  await workspace.addBox("Graph embedding and link prediction › Import PyKEEN dataset");
+  const messageBox = workspace.getBox("Import PyKEEN dataset 1");
+  const message = messageBox.locator(".node-message");
+  const expectedMessage = "Dataset contains 14 nodes, 55 relations and 1992 edges in total.";
+  await expect(message).toHaveText(expectedMessage);
+  await workspace.selectBox("Import PyKEEN dataset 1");
+  await message.selectText();
+  await workspace.copySelection();
+  await expect
+    .poll(() => workspace.page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(expectedMessage);
+});
+
 test("Copy boxes and paste into text field", async () => {
   await workspace.addBox("File operations › Import Parquet");
   await workspace.selectBox("Import Parquet 1");
