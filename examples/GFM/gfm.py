@@ -1,72 +1,83 @@
-"""Custom operations for the GFM."""
+"""Boxes for creating training data for a GFM model"""
 
-import torch
-
+import json
 import numpy as np
 import pandas as pd
-from torch import nn
-from torch_geometric.nn import GraphConv
-from torch_geometric.nn import SAGEConv
-from torch_geometric.nn import GCNConv
+import torch
+from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor
+from sklearn.metrics import r2_score, roc_auc_score
+from sklearn.model_selection import cross_val_predict
+from torch_geometric.nn import GCNConv, GraphConv, SAGEConv
 from lynxkite_core.ops import op_registration
 from lynxkite_graph_analytics import core
 
 op = op_registration(core.ENV, "GFM")
 
-
-CONV_NAMES = ["GCNConv", "SAGEConv", "GraphConv"]
-ACT_NAMES = ["tanh", "sigmoid", "relu", "sin"]
-
-
-def stack_vectors(col: pd.Series) -> np.ndarray:
-    return np.stack([np.asarray(v, dtype=float) for v in col])
+CONV_TYPES = {"GCNConv": GCNConv, "SAGEConv": SAGEConv, "GraphConv": GraphConv}
+ACTIVATIONS = {"tanh": torch.tanh, "sigmoid": torch.sigmoid, "relu": torch.relu, "sin": torch.sin}
 
 
-@op("Generate world", color="green")
-def generate_world(
-    *,
-    n: int,
-    p: float,
-    seed: int,
-    d: int,
-    max_layers: int = 3,
-    max_noise: float = 0.1,
-    node_type_count: int = 3,
-    edge_type_count: int = 3,
-) -> core.Bundle:
-    """
-    Generate a random graph with n nodes and edge probability p,
-    with every node having a d-dimensional random vector.
-    """
-    rng = np.random.default_rng(seed)
+def _states_at(states, step, column="x"):
+    rows = states[states["step"] == step]
+    return dict(zip(rows["id"], rows[column]))
 
-    src, dst = np.triu_indices(n, k=1)
-    keep = rng.random(len(src)) < p
 
-    n_nt = int(rng.integers(1, node_type_count + 1))
-    n_et = int(rng.integers(1, edge_type_count + 1))
+def _sorted_ids(world):
+    return sorted(world.dfs["nodes"]["id"].tolist())
 
-    edges = pd.DataFrame(
-        {"source": src[keep], "target": dst[keep], "type": rng.integers(n_et, size=keep.sum())}
-    )
-    nodes = pd.DataFrame(
-        {"id": np.arange(n), "type": rng.integers(n_nt, size=n), "x": list(rng.normal(size=(n, d)))}
-    )
 
-    n_layers = int(rng.integers(1, max_layers + 1))
-    process = dict(
-        n_node_types=n_nt,
-        n_edge_types=n_et,
-        convs=[str(c) for c in rng.choice(CONV_NAMES, n_layers)],
-        acts=[str(a) for a in rng.choice(ACT_NAMES, n_layers)],
-        alpha=[float(a) for a in rng.uniform(0.1, 0.6, n_nt)],
-        noise=float(rng.uniform(0.0, max_noise)),
-        weight_seed=int(rng.integers(2**31)),
-    )
+def _edge_list(edges):
+    return list(zip(edges["source"].tolist(), edges["target"].tolist()))
 
-    b = core.Bundle()
-    b.dfs["nodes"], b.dfs["edges"] = nodes, edges
-    b.relations = [
+
+def _neighbors(node, edges):
+    result = []
+    for source, target in edges:
+        if source == node:
+            result.append(target)
+        elif target == node:
+            result.append(source)
+    return result
+
+
+def _average_of(vectors, dim):
+    if not vectors:
+        return [0.0] * dim
+    return [sum(vector[k] for vector in vectors) / len(vectors) for k in range(dim)]
+
+
+def _pack(worlds):
+    bundle = core.Bundle()
+    bundle.other["worlds"] = list(worlds)
+    return bundle
+
+
+def _unpack(bundle):
+    return bundle.other["worlds"]
+
+
+def _random_graph_edges(rng, n):
+    avg_degree = rng.uniform(2, 8)
+    edge_prob = min(1.0, avg_degree / (n - 1))
+    edges = []
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if rng.random() < edge_prob:
+                edges.append((i, j))
+
+    return pd.DataFrame(edges, columns=["source", "target"])
+
+
+def _random_nodes(rng, n, dim):
+    return pd.DataFrame({"id": list(range(n)), "x": rng.normal(size=(n, dim)).tolist()})
+
+
+def _make_world(nodes, edges):
+    world = core.Bundle()
+    world.dfs["nodes"] = nodes
+    world.dfs["edges"] = edges
+    world.relations = [
         core.RelationDefinition(
             name="Random graph",
             df="edges",
@@ -78,159 +89,549 @@ def generate_world(
             target_key="id",
         )
     ]
-    b.other["process"] = process
-    return b
+    return world
 
 
-CONVS = {"GCNConv": GCNConv, "SAGEConv": SAGEConv, "GraphConv": GraphConv}
-ACTS = {"tanh": torch.tanh, "sigmoid": torch.sigmoid, "relu": torch.relu, "sin": torch.sin}
+def _generate_one_world(rng, n_min, n_max, dim):
+    n = int(rng.integers(n_min, n_max + 1))
+    edges = _random_graph_edges(rng, n)
+    nodes = _random_nodes(rng, n, dim)
+    return _make_world(nodes, edges)
 
 
-class TypeLayer(nn.Module):
-    def __init__(self, conv_name, d, n_et, n_nt):
-        super().__init__()
-        self.convs = nn.ModuleList(
-            CONVS[conv_name](in_channels=d, out_channels=d) for _ in range(n_et)
-        )
-        self.self_lin = nn.ModuleList(nn.Linear(d, d) for _ in range(n_nt))
+@op("Generate world")
+def generate_world(
+    *, n_graphs: int, n_min: int = 20, n_max: int = 60, seed: int, d: int
+) -> core.Bundle:
+    worlds = []
 
-    def forward(self, h, edge_indices, node_type):
-        out = sum(conv(h, ei) for conv, ei in zip(self.convs, edge_indices))
-        self_out = torch.stack([lin(h) for lin in self.self_lin])
-        return out + self_out[node_type, torch.arange(len(h))]
+    for i in range(n_graphs):
+        rng = np.random.default_rng([seed, i])
+        worlds.append(_generate_one_world(rng, n_min, n_max, d))
+
+    return _pack(worlds)
 
 
-@op("Simulate", color="orange")
-def simulate(b: core.Bundle, *, steps: int, seed: int) -> core.Bundle:
-    spec = b.other["process"]
-    nodes, edges = b.dfs["nodes"], b.dfs["edges"]
-    x = torch.tensor(stack_vectors(nodes["x"]), dtype=torch.float32)
-    ntype = torch.tensor(nodes["type"].to_numpy(), dtype=torch.long)
+def _generate_process(rng, max_layers, max_noise):
+    n_layers = int(rng.integers(1, max_layers + 1))
 
-    eis = []
-    for t in range(spec["n_edge_types"]):
-        e = edges[edges["type"] == t]
-        ei = torch.tensor(e[["source", "target"]].to_numpy().T, dtype=torch.long)
-        eis.append(torch.cat([ei, ei.flip(0)], dim=1))
+    return {
+        "convs": [str(c) for c in rng.choice(list(CONV_TYPES), n_layers)],
+        "acts": [str(a) for a in rng.choice(list(ACTIVATIONS), n_layers)],
+        "alpha": float(rng.uniform(0.1, 0.6)),
+        "noise": float(rng.uniform(0.0, max_noise)),
+        "gain": float(rng.uniform(1.0, 4.0)),
+        "weight_seed": int(rng.integers(2**31)),
+    }
 
-    torch.manual_seed(spec["weight_seed"])
-    d = x.shape[1]
-    layers = nn.ModuleList(
-        TypeLayer(c, d, spec["n_edge_types"], spec["n_node_types"]) for c in spec["convs"]
-    )
-    acts = [ACTS[a] for a in spec["acts"]]
-    alpha = torch.tensor(spec["alpha"])[ntype].unsqueeze(1)
-    g = torch.Generator().manual_seed(seed)
 
+def _make_update_function(process, dim):
+    torch.manual_seed(process["weight_seed"])
+
+    layers = [CONV_TYPES[name](in_channels=dim, out_channels=dim) for name in process["convs"]]
+
+    with torch.no_grad():
+        for layer in layers:
+            for weights in layer.parameters():
+                weights.mul_(process["gain"])
+
+    activations = [ACTIVATIONS[name] for name in process["acts"]]
+    alpha = process["alpha"]
+
+    def update(x, edge_index):
+        h = x
+
+        for layer, activation in zip(layers, activations):
+            h = activation(layer(h, edge_index))
+
+        return (1 - alpha) * x + alpha * torch.tanh(h)
+
+    return update
+
+
+def _world_to_tensors(world):
+    x = torch.tensor(world.dfs["nodes"]["x"].tolist(), dtype=torch.float32)
+
+    sources = world.dfs["edges"]["source"].tolist()
+    targets = world.dfs["edges"]["target"].tolist()
+
+    edge_index = torch.tensor([sources + targets, targets + sources], dtype=torch.long)
+
+    return x, edge_index
+
+
+def _run_process(update, x, edge_index, steps, noise, seed):
+    noise_generator = torch.Generator().manual_seed(seed)
     history = [x]
+
     with torch.no_grad():
         for _ in range(steps):
-            h = x
-            for layer, act in zip(layers, acts):
-                h = act(layer(h, eis, ntype))
-            x = (1 - alpha) * x + alpha * torch.tanh(h)
-            x = x + spec["noise"] * torch.randn(x.shape, generator=g)
+            x = update(x, edge_index)
+            x = x + noise * torch.randn(x.shape, generator=noise_generator)
             history.append(x)
 
-    n = len(nodes)
-    states = pd.DataFrame(
-        {
-            "step": np.repeat(np.arange(steps + 1), n),
-            "id": np.tile(nodes["id"].to_numpy(), steps + 1),
-            "x": [row for h in history for row in h.numpy()],
-        }
+    return history
+
+
+def _history_to_table(history, ids):
+    rows = []
+
+    for step, x in enumerate(history):
+        for node, state in zip(ids, x.tolist()):
+            rows.append({"step": step, "id": node, "x": state})
+
+    return pd.DataFrame(rows)
+
+
+def _simulate_one_world(world, steps, seed, max_layers, max_noise):
+    process = _generate_process(np.random.default_rng(seed), max_layers, max_noise)
+
+    x, edge_index = _world_to_tensors(world)
+    update = _make_update_function(process, dim=x.shape[1])
+    history = _run_process(update, x, edge_index, steps, process["noise"], seed)
+
+    result = core.Bundle(
+        dfs=dict(world.dfs), relations=list(world.relations), other=dict(world.other)
     )
-    out = core.Bundle(dfs=dict(b.dfs), relations=list(b.relations), other=dict(b.other))
-    out.dfs["states"] = states
-    return out
+
+    result.dfs["states"] = _history_to_table(history, world.dfs["nodes"]["id"].tolist())
+    result.other["process"] = process
+
+    return result
 
 
-@op("Observe", color="blue")
+@op("Simulate")
+def simulate(
+    b: core.Bundle, *, steps: int, seed: int, max_layers: int = 3, max_noise: float = 0.1
+) -> core.Bundle:
+    return _pack(
+        _simulate_one_world(w, steps, seed + i, max_layers, max_noise)
+        for i, w in enumerate(_unpack(b))
+    )
+
+
+def _drop_nodes_and_edges(rng, ids, edges):
+    node_loss = rng.uniform(0, 0.4)
+    edge_loss = rng.uniform(0, 0.4)
+
+    kept_ids = [node for node in ids if rng.random() >= node_loss]
+    kept_edges = [edge for edge in edges if rng.random() >= edge_loss]
+
+    return kept_ids, kept_edges
+
+
+def _keep_edges_between(edges, ids):
+    ids = set(ids)
+    return [(s, t) for s, t in edges if s in ids and t in ids]
+
+
+def _rewire_edges(rng, edges, ids, n_original_edges):
+    remove_fraction = rng.uniform(0, 0.3)
+    add_fraction = rng.uniform(0, 0.3)
+
+    edges = [edge for edge in edges if rng.random() >= remove_fraction]
+
+    for _ in range(int(add_fraction * n_original_edges)):
+        u = int(rng.choice(ids))
+        v = int(rng.choice(ids))
+        pair = (min(u, v), max(u, v))
+
+        if u != v and pair not in edges:
+            edges.append(pair)
+
+    return edges
+
+
+def _hide_one_variable(rng, x, mask):
+    hidden = int(rng.integers(len(x[0])))
+
+    for row, mask_row in zip(x, mask):
+        row[hidden] = 0
+        mask_row[hidden] = 0
+
+
+def _add_measurement_noise(rng, x, mask):
+    arr, m = np.asarray(x), np.asarray(mask)
+    sigma = rng.uniform(0.01, 0.3) - arr.std()
+    return (arr + sigma * rng.normal(size=arr.shape) * m).tolist()
+
+
+def _observe_one_world(world, k_steps, p_apply, seed):
+    rng = np.random.default_rng(seed)
+
+    nodes = world.dfs["nodes"]
+    edges = world.dfs["edges"]
+    states = world.dfs["states"]
+
+    all_ids = nodes["id"].tolist()
+    all_edges = _edge_list(edges)
+
+    def happens():
+        return rng.random() < p_apply
+
+    kept_ids, seen_edges = all_ids, all_edges
+
+    if happens():
+        kept_ids, seen_edges = _drop_nodes_and_edges(rng, all_ids, all_edges)
+
+    seen_edges = _keep_edges_between(seen_edges, kept_ids)
+
+    if happens() and len(kept_ids) > 1:
+        seen_edges = _rewire_edges(rng, seen_edges, kept_ids, n_original_edges=len(all_edges))
+
+    seen = states[(states["step"] < k_steps) & states["id"].isin(kept_ids)].reset_index(drop=True)
+
+    x = [list(vector) for vector in seen["x"]]
+    mask = [[1] * len(row) for row in x]
+
+    if happens():
+        _hide_one_variable(rng, x, mask)
+
+    if happens():
+        x = _add_measurement_noise(rng, x, mask)
+
+    return core.Bundle(
+        dfs={
+            "nodes": pd.DataFrame({"id": kept_ids}),
+            "edges": pd.DataFrame(seen_edges, columns=["source", "target"]),
+            "states": pd.DataFrame({"step": seen["step"], "id": seen["id"], "x": x, "mask": mask}),
+        },
+        relations=list(world.relations),
+        other={
+            "ground_truth": {
+                "process": world.other["process"],
+                "clean_edges": edges,
+                "clean_states": states,
+            }
+        },
+    )
+
+
+@op("Observe")
 def observe(
     b: core.Bundle, *, k_steps: int = 10, p_apply: float = 0.5, seed: int = 0
 ) -> core.Bundle:
+    return _pack(
+        _observe_one_world(w, k_steps, p_apply, seed + i) for i, w in enumerate(_unpack(b))
+    )
+
+
+def _forecasting_task(world, rng, max_horizon=10):
+    truth = world.other["ground_truth"]
+
+    last_observed = int(world.dfs["states"]["step"].max())
+    last_simulated = int(truth["clean_states"]["step"].max())
+
+    if last_simulated <= last_observed:
+        return None
+
+    horizon = int(rng.integers(1, min(max_horizon, last_simulated - last_observed) + 1))
+
+    clean = truth["clean_states"]
+    answer = clean[
+        (clean["step"] == last_observed + horizon) & clean["id"].isin(world.dfs["nodes"]["id"])
+    ]
+
+    label = answer[["id", "x"]].rename(columns={"x": "y"}).reset_index(drop=True)
+
+    task = {
+        "type": "state_forecasting",
+        "description": (
+            f"Predict the state of every node {horizon} steps after the last observed step."
+        ),
+        "target_step": last_observed + horizon,
+    }
+
+    return task, label
+
+
+def _pick_positive_pairs(rng, visible_ids, true_edges, seen_edges, max_pairs):
+    visible = set(visible_ids)
+
+    pairs = sorted(
+        e for e in true_edges if e[0] in visible and e[1] in visible and e not in seen_edges
+    )
+
+    rng.shuffle(pairs)
+    return pairs[:max_pairs]
+
+
+def _pick_negative_pairs(rng, visible_ids, true_edges, seen_edges, n_wanted):
+    negatives = set()
+
+    for _ in range(50 * n_wanted):
+        if len(negatives) == n_wanted:
+            break
+
+        u = int(rng.choice(visible_ids))
+        v = int(rng.choice(visible_ids))
+        pair = (min(u, v), max(u, v))
+
+        if u != v and pair not in true_edges and pair not in seen_edges:
+            negatives.add(pair)
+
+    return sorted(negatives)
+
+
+def _make_pair_label(rng, positives, negatives):
+    rows = [(s, t, 1) for s, t in positives] + [(s, t, 0) for s, t in negatives]
+
+    rng.shuffle(rows)
+    return pd.DataFrame(rows, columns=["source", "target", "y"])
+
+
+def _link_prediction_task(world, rng, max_pairs=200):
+    visible_ids = world.dfs["nodes"]["id"].tolist()
+    true_edges = set(_edge_list(world.other["ground_truth"]["clean_edges"]))
+    seen_edges = set(_edge_list(world.dfs["edges"]))
+
+    positives = _pick_positive_pairs(rng, visible_ids, true_edges, seen_edges, max_pairs)
+
+    if not positives:
+        return None
+
+    negatives = _pick_negative_pairs(rng, visible_ids, true_edges, seen_edges, len(positives))
+
+    if not negatives:
+        return None
+
+    label = _make_pair_label(rng, positives, negatives)
+
+    task = {
+        "type": "link_prediction",
+        "description": (
+            "For each listed node pair, predict whether the two nodes "
+            "are connected in the true graph."
+        ),
+        "pairs": [[int(s), int(t)] for s, t in zip(label["source"], label["target"])],
+    }
+
+    return task, label
+
+
+TASKS = {"state_forecasting": _forecasting_task, "link_prediction": _link_prediction_task}
+
+
+def _pose_task_to_world(world, seed):
     rng = np.random.default_rng(seed)
-    spec = b.other["process"]
-    nodes, edges, states = b.dfs["nodes"], b.dfs["edges"], b.dfs["states"]
-    ids = nodes["id"].to_numpy()
-    log = {}
+    possible = {}
 
-    def on(name):
-        log[name] = bool(rng.random() < p_apply)
-        return log[name]
+    for name, make_task in TASKS.items():
+        result = make_task(world, rng)
 
-    kept = np.ones(len(ids), bool)
-    obs_edges = edges.copy()
+        if result is not None:
+            possible[name] = result
 
-    if on("missing_nodes_edges"):
-        fn, fe = rng.uniform(0, 0.4, 2)
-        kept &= rng.random(len(ids)) >= fn
-        obs_edges = obs_edges[rng.random(len(obs_edges)) >= fe]
-        log["frac_nodes_dropped"], log["frac_edges_dropped"] = float(fn), float(fe)
+    if not possible:
+        return None
 
-    if on("missing_types"):
-        if rng.random() < 0.5:
-            t = int(rng.integers(spec["n_edge_types"]))
-            obs_edges = obs_edges[obs_edges["type"] != t]
-            log["dropped_edge_type"] = t
-        else:
-            t = int(rng.integers(spec["n_node_types"]))
-            kept &= nodes["type"].to_numpy() != t
-            log["dropped_node_type"] = t
+    chosen = str(rng.choice(sorted(possible)))
+    task, label = possible[chosen]
 
-    kept_ids = ids[kept]
-    obs_edges = obs_edges[obs_edges["source"].isin(kept_ids) & obs_edges["target"].isin(kept_ids)]
+    result = core.Bundle(
+        dfs=dict(world.dfs), relations=list(world.relations), other=dict(world.other)
+    )
 
-    if on("graph_edits") and len(kept_ids) > 1:
-        r, a = rng.uniform(0, 0.3, 2)
-        obs_edges = obs_edges.sample(frac=1 - r, random_state=seed)
-        n_add = int(a * len(edges))
-        u, v = rng.choice(kept_ids, n_add), rng.choice(kept_ids, n_add)
-        new = pd.DataFrame(
-            {
-                "source": np.minimum(u, v),
-                "target": np.maximum(u, v),
-                "type": rng.integers(spec["n_edge_types"], size=n_add),
-            }
-        )
-        obs_edges = pd.concat([obs_edges, new[new["source"] != new["target"]]])
-        obs_edges = obs_edges.drop_duplicates(["source", "target"])
-        log["frac_edges_removed"], log["frac_edges_added"] = float(r), float(a)
+    result.other["task"] = task
+    result.other["label"] = label
 
-    obs_edges = obs_edges.reset_index(drop=True)
-    obs_nodes = nodes[nodes["id"].isin(kept_ids)][["id", "type"]].reset_index(drop=True)
-
-    s = states[(states["step"] < k_steps) & states["id"].isin(kept_ids)].reset_index(drop=True)
-    x = stack_vectors(s["x"]).copy()
-    mask = np.ones_like(x)
-
-    if on("missing_variable"):
-        j = int(rng.integers(x.shape[1]))
-        x[:, j], mask[:, j] = 0, 0
-        log["hidden_dim"] = j
-
-    if on("noise"):
-        sigma = float(np.exp(rng.uniform(np.log(0.01), np.log(0.3))) * x.std())
-        x = x + sigma * rng.normal(size=x.shape) * mask
-        log["noise_sigma"] = sigma
-
-    obs_states = pd.DataFrame({"step": s["step"], "id": s["id"], "x": list(x), "mask": list(mask)})
-
-    out = core.Bundle(dfs=dict(b.dfs), relations=list(b.relations), other=dict(b.other))
-    out.dfs.update(obs_nodes=obs_nodes, obs_edges=obs_edges, obs_states=obs_states)
-    out.other["observation"] = log
-    return out
+    return result
 
 
-@op("Final graph")
-def final_graph(b: core.Bundle, *, step: int = -1) -> core.Bundle:
-    s = b.dfs["states"]
-    t = s["step"].max() if step < 0 else step
-    cur = s[s["step"] == t].sort_values("id")
+@op("Pose task")
+def pose_task(b: core.Bundle, *, seed: int = 0) -> core.Bundle:
+    posed = [_pose_task_to_world(w, seed + i) for i, w in enumerate(_unpack(b))]
+    return _pack(w for w in posed if w is not None)
 
-    nodes = b.dfs["nodes"].copy()
-    nodes["x"] = list(cur["x"].to_numpy())
 
-    out = core.Bundle(dfs={"nodes": nodes, "edges": b.dfs["edges"]})
-    out.relations = list(b.relations)
-    return out
+def _forecasting_features(world, ids):
+    states = world.dfs["states"]
+    last_step = int(states["step"].max())
+
+    now = _states_at(states, last_step)
+    before = _states_at(states, last_step - 1) if last_step > 0 else now
+    edges = _edge_list(world.dfs["edges"])
+
+    features = {}
+
+    for node in ids:
+        connected = _neighbors(node, edges)
+        change = [a - b for a, b in zip(now[node], before[node])]
+        neighbor_average = _average_of([now[n] for n in connected], dim=len(now[node]))
+
+        features[node] = now[node] + change + neighbor_average + [len(connected)]
+
+    return features
+
+
+def _forecasting_skill(world, seed):
+    features = _forecasting_features(world, _sorted_ids(world))
+    label = world.other["label"]
+
+    X = [features[node] for node in label["id"]]
+    Y = label["y"].tolist()
+
+    if len(Y) < 5:
+        return None
+
+    model = ExtraTreesRegressor(n_estimators=50, min_samples_leaf=2, random_state=seed)
+
+    predicted = cross_val_predict(model, X, Y, cv=5)
+    return r2_score(Y, predicted)
+
+
+def _link_features(world, label):
+    states = world.dfs["states"]
+    last = _states_at(states, int(states["step"].max()))
+    edges = _edge_list(world.dfs["edges"])
+
+    features = []
+
+    for u, v in zip(label["source"], label["target"]):
+        neighbors_u = _neighbors(u, edges)
+        neighbors_v = _neighbors(v, edges)
+
+        common_neighbors = len(set(neighbors_u) & set(neighbors_v))
+        degree_sum = len(neighbors_u) + len(neighbors_v)
+        degree_product = len(neighbors_u) * len(neighbors_v)
+
+        differences = [abs(a - b) for a, b in zip(last[u], last[v])]
+        state_difference = sum(differences) / len(differences)
+
+        features.append([common_neighbors, degree_sum, degree_product, state_difference])
+
+    return features
+
+
+def _link_prediction_skill(world, seed):
+    label = world.other["label"]
+    X = _link_features(world, label)
+    y = label["y"].tolist()
+
+    folds = min(5, y.count(0), y.count(1))
+
+    if folds < 2:
+        return None
+
+    model = ExtraTreesClassifier(n_estimators=50, min_samples_leaf=2, random_state=seed)
+
+    probabilities = cross_val_predict(model, X, y, cv=folds, method="predict_proba")
+
+    chance_of_edge = [p[1] for p in probabilities]
+
+    return 2 * roc_auc_score(y, chance_of_edge) - 1
+
+
+def _compute_skill(world, seed):
+    if world.other["task"]["type"] == "state_forecasting":
+        return _forecasting_skill(world, seed)
+
+    return _link_prediction_skill(world, seed)
+
+
+def _observed_arrays(states, ids):
+    steps = sorted(set(states["step"].tolist()))
+    values, mask = [], []
+
+    for step in steps:
+        x = _states_at(states, step, "x")
+        m = _states_at(states, step, "mask")
+
+        values.append([[round(v, 5) for v in x[node]] for node in ids])
+
+        mask.append([[int(v) for v in m[node]] for node in ids])
+
+    return steps, values, mask
+
+
+def _task_with_solution(task, label):
+    result = {"type": task["type"]}
+
+    if task["type"] == "state_forecasting":
+        result["target_step"] = task["target_step"]
+        result["solution"] = [[round(v, 5) for v in vector] for vector in label["y"]]
+    else:
+        result["pairs"] = task["pairs"]
+        result["solution"] = label["y"].tolist()
+
+    return result
+
+
+def _world_to_sample(world):
+    ids = _sorted_ids(world)
+
+    observed_steps, observed_states, observed_mask = _observed_arrays(world.dfs["states"], ids)
+
+    task = _task_with_solution(world.other["task"], world.other["label"])
+
+    return {
+        "input": {
+            "node_ids": ids,
+            "edges": [list(edge) for edge in _edge_list(world.dfs["edges"])],
+            "observed_steps": observed_steps,
+            "observed_states": observed_states,
+            "observed_mask": observed_mask,
+        },
+        "task": task,
+    }
+
+
+STEP_LISTS = ("observed_states", "observed_mask")
+
+
+def _to_readable_json(value, key=None, level=0):
+    inner = "  " * (level + 1)
+    outer = "  " * level
+
+    if isinstance(value, dict):
+        items = [
+            f"{inner}{json.dumps(k)}: {_to_readable_json(v, k, level + 1)}"
+            for k, v in value.items()
+        ]
+
+        return "{\n" + ",\n".join(items) + "\n" + outer + "}"
+
+    is_list_of_dicts = isinstance(value, list) and len(value) > 0 and isinstance(value[0], dict)
+
+    if is_list_of_dicts:
+        items = [inner + _to_readable_json(v, None, level + 1) for v in value]
+
+        return "[\n" + ",\n".join(items) + "\n" + outer + "]"
+
+    if key in STEP_LISTS:
+        items = [inner + json.dumps(step) for step in value]
+        return "[\n" + ",\n".join(items) + "\n" + outer + "]"
+
+    return json.dumps(value)
+
+
+def _summary_row(index, sample, skill):
+    return {
+        "sample": index,
+        "task": sample["task"]["type"],
+        "n_nodes": len(sample["input"]["node_ids"]),
+        "n_edges": len(sample["input"]["edges"]),
+        "skill": float(skill),
+    }
+
+
+@op("Dataset assembly")
+def dataset_assembly(
+    b: core.Bundle, *, min_skill: float = 0.1, seed: int = 0, path: str = "dataset.json"
+) -> pd.DataFrame:
+    samples, summary = [], []
+
+    for i, world in enumerate(_unpack(b)):
+        skill = _compute_skill(world, seed + i)
+
+        if skill is None or not skill > min_skill:
+            continue
+
+        sample = _world_to_sample(world)
+        summary.append(_summary_row(len(samples), sample, skill))
+        samples.append(sample)
+
+    with open(path, "w") as f:
+        f.write(_to_readable_json({"samples": samples}))
+
+    return pd.DataFrame(summary)
