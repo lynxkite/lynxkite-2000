@@ -21,7 +21,7 @@
   -moz-osx-font-smoothing: grayscale;
 
   /* Sidebar palette: three navy shades, an accent, body text, and derived tints. */
-  --navy-900: var(--navy-900);
+  --navy-900: #001e36;
   --navy-800: #002a4c;
   --navy-700: #00355f;
   --accent: oklch(75% 0.13 230);
@@ -1639,7 +1639,7 @@ svg {
 
       &:hover {
         color: white;
-        background: rgba(255, 255, 255, 0.1);
+        background: var(--accent-fill);
       }
     }
 
@@ -1652,7 +1652,6 @@ svg {
       background: none;
       border: none;
       cursor: pointer;
-      width: 100%;
       text-align: left;
       font-family: inherit;
     }
@@ -1669,7 +1668,7 @@ svg {
       margin: 0 8px;
       padding: 8px 10px 8px 14px;
       border-radius: 6px;
-      background: rgba(255, 255, 255, 0.06);
+      background: var(--accent-fill);
       color: rgba(255, 255, 255, 0.65);
 
       svg {
@@ -1691,10 +1690,6 @@ svg {
 
       input::placeholder {
         color: rgba(255, 255, 255, 0.4);
-      }
-
-      &:focus-within {
-        background: rgba(255, 255, 255, 0.12);
       }
     }
 
@@ -1746,7 +1741,7 @@ svg {
       }
 
       &:hover {
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--accent-fill);
         color: white;
       }
 
@@ -1785,6 +1780,7 @@ svg {
       display: flex;
       align-items: center;
       gap: 10px;
+      margin: 0 8px;
       padding: 11px 8px 11px 14px;
       border-radius: 6px;
       color: rgba(255, 255, 255, 0.65);
@@ -1799,13 +1795,13 @@ svg {
       }
 
       &:hover {
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--accent-fill);
         color: white;
       }
 
       &.active {
-        color: #39bcf3;
-        background: rgba(57, 188, 243, 0.1);
+        color: var(--accent);
+        background: var(--accent-fill);
       }
     }
 
@@ -1879,7 +1875,7 @@ svg {
 
       &:hover {
         color: white;
-        background: rgba(255, 255, 255, 0.1);
+        background: var(--accent-fill);
       }
     }
   }
