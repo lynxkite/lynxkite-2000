@@ -80,7 +80,7 @@ export default function ManagementPage(props: {
               key={item.to + item.label}
               to={item.to}
               className={({ isActive }) => `sidebar-nav-item${isActive ? " active" : ""}`}
-              title={item.label}
+              title={sidebarOpen ? undefined : item.label}
             >
               {item.icon}
               <span className="sidebar-label">{item.label}</span>
@@ -91,7 +91,7 @@ export default function ManagementPage(props: {
             target="_blank"
             rel="noopener noreferrer"
             className="sidebar-nav-item"
-            title="Documentation"
+            title={sidebarOpen ? undefined : "Documentation"}
           >
             <Book />
             <span className="sidebar-label">Documentation</span>
@@ -100,7 +100,7 @@ export default function ManagementPage(props: {
             <button
               type="button"
               className="sidebar-nav-item"
-              title="Settings"
+              title={sidebarOpen ? undefined : "Settings"}
               onClick={() => folderSettingsModalRef.current?.open("")}
             >
               <SettingsIcon />
@@ -121,7 +121,7 @@ export default function ManagementPage(props: {
               <button
                 type="button"
                 className="sidebar-nav-item"
-                title="Sign in"
+                title={sidebarOpen ? undefined : "Sign in"}
                 onClick={triggerLogin}
               >
                 <LogIn />
@@ -153,7 +153,7 @@ export default function ManagementPage(props: {
             target="_blank"
             rel="noopener noreferrer"
             className="sidebar-nav-item"
-            title="GitHub"
+            title={sidebarOpen ? undefined : "GitHub"}
           >
             <BrandGithub />
             <span className="sidebar-label">GitHub</span>
