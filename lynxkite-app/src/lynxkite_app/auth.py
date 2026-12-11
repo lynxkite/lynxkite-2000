@@ -75,12 +75,25 @@ async def get_current_user(request: Request) -> acl.User:
         )
 
 
-async def check_permission(request: Request, action: acl.Action, requested_path: str | None = None):
+def user_label_for(user: acl.User) -> str | None:
+    """Display name of a user. None when auth is off.
+
+    Keycloak and Auth0 both send "name" and "email" for the "profile email" scopes,
+    but Keycloak omits "name" when the user has no first or last name.
+    """
     if not is_auth_enabled():
-        return
+        return None
+    return str(user.get("name") or user.get("email") or "Unknown")
+
+
+async def check_permission(
+    request: Request, action: acl.Action, requested_path: str | None = None
+) -> acl.User:
+    """Raises 403 unless the user may perform the action. Returns the user."""
     user = await get_current_user(request)
-    if not acl.has_permission(user, action, requested_path):
+    if is_auth_enabled() and not acl.has_permission(user, action, requested_path):
         raise HTTPException(status_code=403, detail="Forbidden")
+    return user
 
 
 async def effective_permissions(request: Request, path: str | None = None) -> dict[str, bool]:

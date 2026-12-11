@@ -3,6 +3,7 @@
 import asyncio
 import builtins
 import contextlib
+import contextvars
 import os.path
 import pathlib
 import posixpath
@@ -19,7 +20,7 @@ from lynxkite_core.workspace_paths import workspace_file_path
 from watchdog import events, observers
 from websockets.exceptions import ConnectionClosedOK
 
-from . import progress_crdt, ws_auth
+from . import auth, progress_crdt, ws_auth
 from .crdt_update import crdt_update
 
 enterprise_backend: typing.Any = None
@@ -31,6 +32,11 @@ except ImportError:
 router = fastapi.APIRouter()
 main_loop = None
 WORKSPACE_CHANGED_THROTTLE_SECONDS = 1.0
+# The user whose edits the current task applies. Set for each workspace WebSocket connection,
+# so a run is attributed to whoever made the edit that started it. None when unknown.
+editing_user: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "editing_user", default=None
+)
 
 
 @dataclass
@@ -39,6 +45,8 @@ class WorkspaceRuntimeState:
     last_frontend_save: str | None = None
     delayed_execution: asyncio.Task | None = None
     pending_workspace_changes: list[int] = field(default_factory=list)
+    # Last known user to edit the workspace since the pending changes were last flushed.
+    pending_editor: str | None = None
     delayed_workspace_change: asyncio.Task | None = None
     next_allowed_flush_at: float = 0.0
 
@@ -48,6 +56,7 @@ class WorkspaceRuntimeState:
         if self.delayed_workspace_change:
             self.delayed_workspace_change.cancel()
         self.pending_workspace_changes = []
+        self.pending_editor = None
         self.next_allowed_flush_at = 0.0
         if self.delayed_execution:
             self.delayed_execution.cancel()
@@ -96,9 +105,11 @@ async def _flush_workspace_changes_async(
             return
         delays = runtime_state.pending_workspace_changes[:]
         runtime_state.pending_workspace_changes.clear()
+        editor = runtime_state.pending_editor
+        runtime_state.pending_editor = None
         if delays:
             delay = max(delays)
-            await workspace_changed(name, delay, ws)
+            await workspace_changed(name, delay, ws, started_by=editor)
             runtime_state.next_allowed_flush_at = loop.time() + WORKSPACE_CHANGED_THROTTLE_SECONDS
     except asyncio.CancelledError:
         pass
@@ -168,6 +179,8 @@ class WorkspaceWebsocketServer(pycrdt.websocket.WebsocketServer):
                 for change in changes
             )
             runtime_state.pending_workspace_changes.append(delay)
+            if (user := editing_user.get()) is not None:
+                runtime_state.pending_editor = user
 
             if runtime_state.delayed_workspace_change is None:
                 task = asyncio.create_task(_flush_workspace_changes_async(name, ws, runtime_state))
@@ -384,13 +397,16 @@ def print_diff(old, new, prefix=""):
             print(f"{prefix}+ {new}")
 
 
-async def workspace_changed(name: str, delay: int, ws_crdt: pycrdt.Map):
+async def workspace_changed(
+    name: str, delay: int, ws_crdt: pycrdt.Map, *, started_by: str | None = None
+):
     """Callback to react to changes in the workspace.
 
     Args:
         name: Name of the workspace.
         changes: Changes performed to the workspace.
         ws_crdt: CRDT object representing the workspace.
+        started_by: The user who made the changes, if known.
     """
     runtime_state = state.get(name)
     if runtime_state is None:
@@ -413,7 +429,7 @@ async def workspace_changed(name: str, delay: int, ws_crdt: pycrdt.Map):
     if ws_pyd.paused:
         return
 
-    task = asyncio.create_task(execute(name, ws_crdt, ws_pyd, delay=delay))
+    task = asyncio.create_task(execute(name, ws_crdt, ws_pyd, delay=delay, started_by=started_by))
     runtime_state.delayed_execution = task
     try:
         await task
@@ -424,7 +440,14 @@ async def workspace_changed(name: str, delay: int, ws_crdt: pycrdt.Map):
             runtime_state.delayed_execution = None
 
 
-async def execute(name: str, ws_crdt: pycrdt.Map, ws_pyd: workspace.Workspace, *, delay: int = 0):
+async def execute(
+    name: str,
+    ws_crdt: pycrdt.Map,
+    ws_pyd: workspace.Workspace,
+    *,
+    delay: int = 0,
+    started_by: str | None = None,
+):
     """Execute the workspace and update the CRDT object with the results.
 
     Args:
@@ -433,7 +456,11 @@ async def execute(name: str, ws_crdt: pycrdt.Map, ws_pyd: workspace.Workspace, *
         ws_crdt: CRDT object representing the workspace.
         ws_pyd: Workspace object to execute.
         delay: Wait time before executing the workspace. The default is 0.
+        started_by: The user who started this run, if known. Shown on the progress page.
     """
+    # This task inherits the context of the edit that started it. The run's own updates
+    # (box statuses) must not count as edits by that user.
+    editing_user.set(None)
     if delay:
         await asyncio.sleep(delay)
     cwd = pathlib.Path()
@@ -446,7 +473,7 @@ async def execute(name: str, ws_crdt: pycrdt.Map, ws_pyd: workspace.Workspace, *
     ws_pyd.normalize()
     if not ws_pyd.has_executor():
         return
-    progress_crdt.reset_run_timer(name)
+    progress_crdt.mark_run_started(name, started_by)
     print(f"Running {name} in {ws_pyd.env}...")
     try:
         with ws_crdt.doc.transaction():
@@ -532,11 +559,12 @@ async def crdt_websocket(websocket: fastapi.WebSocket, room_name: str):
     if not workspace_paths.is_workspace_bundle(room_name):
         await websocket.close(code=1008)
         return
-    scope = {**websocket.scope, "path": room_name, "type": "websocket"}
+    scope: dict[str, typing.Any] = {**websocket.scope, "path": room_name, "type": "websocket"}
     if not await ws_auth.accept(scope, websocket._receive, websocket._send, room_name):
         return
-    user = ws_auth.user_label(scope)
-    progress_crdt.on_workspace_connection_open(room_name, ws_websocket_server, user)
+    # Edits arriving on this connection are applied in this task, so they are attributed to this user.
+    editing_user.set(auth.user_label_for(scope["lynxkite_user"]))
+    progress_crdt.on_workspace_connection_open(room_name, ws_websocket_server)
     if enterprise_backend is not None:
         enterprise_backend.refresh_progress(ws_websocket_server, progress_crdt)
     try:
@@ -544,7 +572,7 @@ async def crdt_websocket(websocket: fastapi.WebSocket, room_name: str):
             ws_websocket_server, scope, websocket._receive, websocket._send, room_name
         )
     finally:
-        progress_crdt.on_workspace_connection_close(room_name, ws_websocket_server, user)
+        progress_crdt.on_workspace_connection_close(room_name, ws_websocket_server)
         if enterprise_backend is not None:
             enterprise_backend.refresh_progress(ws_websocket_server, progress_crdt)
 
