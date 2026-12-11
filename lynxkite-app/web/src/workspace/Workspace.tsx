@@ -838,7 +838,7 @@ function LynxKiteFlow() {
                   </>
                 )}
                 <Tooltip doc="Close workspace and go back to the folder">
-                  <Link className="activity-home" to={parentDirUrl} aria-label="close">
+                  <Link className="activity-home" to={parentDirUrl} aria-label="Back to folder">
                     <img alt="" src={favicon} />
                   </Link>
                 </Tooltip>
