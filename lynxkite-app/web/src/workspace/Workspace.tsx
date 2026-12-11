@@ -501,6 +501,10 @@ function LynxKiteFlow() {
     [iconized, isAreaSelecting, reactFlow, crdt, nodes, edges],
   );
   const parentDir = parentPath(path!);
+  const parentDirUrl = `/dir/${parentDir
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}`;
   function onDragOver(e: React.DragEvent<HTMLDivElement>) {
     e.stopPropagation();
     e.preventDefault();
@@ -807,17 +811,38 @@ function LynxKiteFlow() {
         {!isStatic && (
           <>
             {
-              <button
-                type="button"
-                className={`activity-toggle${barOpen ? " hidden" : ""}`}
-                aria-label="Show toolbar"
-                tabIndex={barOpen ? -1 : 0}
-                onClick={() => setBarOpen(true)}
-              >
-                <BarExpandIcon />
-                <span>Tools</span>
+              <div className={`activity-toggle${barOpen ? " hidden" : ""}`} inert={barOpen}>
+                <Tooltip doc="Show tools">
+                  <button type="button" aria-label="Show toolbar" onClick={() => setBarOpen(true)}>
+                    <BarExpandIcon />
+                  </button>
+                </Tooltip>
                 <WorkspaceProgress path={path} enabled={Boolean(crdt?.ws)} />
-              </button>
+                {canWrite && crdt?.ws && (
+                  <>
+                    <Tooltip doc="Run the workspace automatically after every change">
+                      <label className="activity-autorun">
+                        <span>Auto run</span>
+                        <input
+                          type="checkbox"
+                          checked={!crdt.ws.paused}
+                          onChange={(e) => crdt.setPausedState(!e.target.checked)}
+                        />
+                      </label>
+                    </Tooltip>
+                    <Tooltip doc="Re-run the workspace (R)">
+                      <button type="button" aria-label="Re-run" onClick={executeWorkspace}>
+                        <RestartIcon />
+                      </button>
+                    </Tooltip>
+                  </>
+                )}
+                <Tooltip doc="Close workspace and go back to the folder">
+                  <Link className="activity-home" to={parentDirUrl} aria-label="Back to folder">
+                    <img alt="" src={favicon} />
+                  </Link>
+                </Tooltip>
+              </div>
             }
             {
               <nav className={`tool-rail${barOpen ? "" : " closed"}`} inert={!barOpen}>
@@ -825,14 +850,7 @@ function LynxKiteFlow() {
                   <div className="rail-header">
                     <div className="rail-heading">
                       <Tooltip doc="Close workspace and go back to the folder">
-                        <Link
-                          className="rail-home"
-                          to={`/dir/${parentDir
-                            .split("/")
-                            .map((segment) => encodeURIComponent(segment))
-                            .join("/")}`}
-                          aria-label="close"
-                        >
+                        <Link className="rail-home" to={parentDirUrl} aria-label="close">
                           <img alt="" src={favicon} />
                         </Link>
                       </Tooltip>
