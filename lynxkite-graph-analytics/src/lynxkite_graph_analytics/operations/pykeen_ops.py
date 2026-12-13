@@ -142,7 +142,7 @@ def import_pykeen_dataset_path(
         }
     )
     self.print(
-        f"Dataset contains {len(bundle.dfs['nodes'])} nodes, ",
+        f"Dataset contains {len(bundle.dfs['nodes'])} nodes, "
         f"{len(bundle.dfs['relations'])} relations and {len(bundle.dfs['edges'])} edges in total.",
     )
     return bundle

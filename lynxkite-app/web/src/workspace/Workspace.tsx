@@ -327,6 +327,10 @@ function LynxKiteFlow() {
         } else {
           const key = event.key.toLowerCase();
           if (key === "c") {
+            const selection = window.getSelection();
+            if (selection && !selection.isCollapsed) {
+              return;
+            }
             copySelection(nodes, edges, crdt?.ws ?? {});
           } else if (key === "v" && canWrite) {
             pasteSelection(crdt, cursorScreenPos, reactFlow, setMessage);
