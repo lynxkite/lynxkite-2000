@@ -308,6 +308,60 @@ export default function Directory() {
     list.mutate();
   }
 
+  async function duplicateWorkspace(item: DirectoryEntry) {
+    const parts = item.name.split("/");
+    const baseName = parts.pop()!.replace(/\.lynxkite$/, "");
+    const parentPath = parts.join("/");
+    const taken = new Set(list.data?.map((e) => e.name) ?? []);
+    const prefix = parentPath ? `${parentPath}/` : "";
+    let newPath = `${prefix}${baseName} copy.lynxkite`;
+    for (let i = 2; taken.has(newPath); i++) newPath = `${prefix}${baseName} copy ${i}.lynxkite`;
+    try {
+      // Collect everything inside the workspace bundle.
+      const files: string[] = [];
+      const dirs: string[] = [];
+      async function walk(dir: string) {
+        const entries = await apiJson<DirectoryEntry[]>(
+          `/api/dir/list?path=${encodeURIComponent(dir)}`,
+        );
+        for (const entry of entries) {
+          if (entry.type === "file") files.push(entry.name);
+          else {
+            dirs.push(entry.name);
+            await walk(entry.name);
+          }
+        }
+      }
+      await walk(item.name);
+      const rel = (name: string) => name.slice(item.name.length + 1);
+      const formData = new FormData();
+      formData.append("directory", newPath.split("/").pop()!);
+      for (const d of dirs) formData.append("directory", `${newPath.split("/").pop()}/${rel(d)}`);
+      const mk = await apiFetch(`/api/upload?dir=${encodeURIComponent(parentPath)}`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!mk.ok) throw new Error("mkdir failed");
+      for (const f of files) {
+        const res = await apiFetch("/api/download", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: f }),
+        });
+        if (!res.ok) throw new Error("download failed");
+        const blob = await res.blob();
+        await uploadFile(new globalThis.File([blob], f.split("/").pop()!), {
+          directory: parentPath,
+          path: `${newPath.split("/").pop()}/${rel(f)}`,
+        });
+      }
+    } catch (e) {
+      console.error("Duplicate failed", e);
+      alert(`Failed to duplicate workspace: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    list.mutate();
+  }
+
   function openRenameModal(item: DirectoryEntry) {
     setRenameTarget(item);
     renameModalRef.current?.open(shortName(item) ?? "");
@@ -570,6 +624,19 @@ export default function Directory() {
                                 Rename
                               </button>
                             </li>
+                            {item.type === "workspace" && (
+                              <li>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    closeDropdown(e.currentTarget);
+                                    duplicateWorkspace(item);
+                                  }}
+                                >
+                                  Duplicate
+                                </button>
+                              </li>
+                            )}
                           </>
                         )}
                         <li>
