@@ -105,7 +105,7 @@ def generate_world(
     *, n_graphs: int, n_min: int = 20, n_max: int = 60, seed: int, d: int
 ) -> core.Bundle:
     """
-    Generates multiple random graph worlds with random initial node states.
+    Generates multiple random graph worlds with random initial states.
     :param n_graphs: The number of worlds to generate.
     :param n_min: The minimum number of nodes per world.
     :param n_max: The maximum number of nodes per world.
@@ -134,6 +134,7 @@ def _generate_process(rng, max_layers, max_noise):
     }
 
 
+# If the nodes should have innate types or attributes, the update function can be written so that it leaves those unchanged.
 def _make_update_function(process, dim):
     torch.manual_seed(process["weight_seed"])
 
@@ -214,7 +215,7 @@ def simulate(
     b: core.Bundle, *, steps: int, seed: int, max_layers: int = 3, max_noise: float = 0.1
 ) -> core.Bundle:
     """
-    Applies a randomly generated graph-diffusion process to every world.
+    Applies a graph diffusion process to every world.
     :param b: The bundle containing the generated worlds.
     :param steps: The number of simulation steps.
     :param seed: The base random seed.
