@@ -56,6 +56,7 @@ def _unpack(bundle):
     return bundle.other["worlds"]
 
 
+# Erdos-Renyi
 def _random_graph_edges(rng, n):
     avg_degree = rng.uniform(2, 8)
     edge_prob = min(1.0, avg_degree / (n - 1))
@@ -99,10 +100,18 @@ def _generate_one_world(rng, n_min, n_max, dim):
     return _make_world(nodes, edges)
 
 
-@op("Generate world")
+@op("Generate world", color="green")
 def generate_world(
     *, n_graphs: int, n_min: int = 20, n_max: int = 60, seed: int, d: int
 ) -> core.Bundle:
+    """
+    Generates multiple random graph worlds with random initial node states.
+    :param n_graphs: The number of worlds to generate.
+    :param n_min: The minimum number of nodes per world.
+    :param n_max: The maximum number of nodes per world.
+    :param seed: The base random seed.
+    :param d: The dimension of each node's state vector.
+    """
     worlds = []
 
     for i in range(n_graphs):
@@ -204,6 +213,14 @@ def _simulate_one_world(world, steps, seed, max_layers, max_noise):
 def simulate(
     b: core.Bundle, *, steps: int, seed: int, max_layers: int = 3, max_noise: float = 0.1
 ) -> core.Bundle:
+    """
+    Applies a randomly generated graph-diffusion process to every world.
+    :param b: The bundle containing the generated worlds.
+    :param steps: The number of simulation steps.
+    :param seed: The base random seed.
+    :param max_layers: The maximum number of graph-convolution layers.
+    :param max_noise: The maximum noise level added at each step.
+    """
     return _pack(
         _simulate_one_world(w, steps, seed + i, max_layers, max_noise)
         for i, w in enumerate(_unpack(b))
@@ -311,6 +328,13 @@ def _observe_one_world(world, k_steps, p_apply, seed):
 def observe(
     b: core.Bundle, *, k_steps: int = 10, p_apply: float = 0.5, seed: int = 0
 ) -> core.Bundle:
+    """
+    Creates partial and potentially corrupted observations of every simulated world.
+    :param b: The bundle containing the simulated worlds.
+    :param k_steps: The number of initial simulation steps to observe.
+    :param p_apply: The probability of applying each type of observation corruption.
+    :param seed: The base random seed.
+    """
     return _pack(
         _observe_one_world(w, k_steps, p_apply, seed + i) for i, w in enumerate(_unpack(b))
     )
@@ -334,13 +358,7 @@ def _forecasting_task(world, rng, max_horizon=10):
 
     label = answer[["id", "x"]].rename(columns={"x": "y"}).reset_index(drop=True)
 
-    task = {
-        "type": "state_forecasting",
-        "description": (
-            f"Predict the state of every node {horizon} steps after the last observed step."
-        ),
-        "target_step": last_observed + horizon,
-    }
+    task = {"type": "state_forecasting", "target_step": last_observed + horizon}
 
     return task, label
 
@@ -399,16 +417,13 @@ def _link_prediction_task(world, rng, max_pairs=200):
 
     task = {
         "type": "link_prediction",
-        "description": (
-            "For each listed node pair, predict whether the two nodes "
-            "are connected in the true graph."
-        ),
         "pairs": [[int(s), int(t)] for s, t in zip(label["source"], label["target"])],
     }
 
     return task, label
 
 
+# the available tasks, every task should have a corresponding function that provides the solution for it
 TASKS = {"state_forecasting": _forecasting_task, "link_prediction": _link_prediction_task}
 
 
@@ -440,6 +455,11 @@ def _pose_task_to_world(world, seed):
 
 @op("Pose task")
 def pose_task(b: core.Bundle, *, seed: int = 0) -> core.Bundle:
+    """
+    Assigns a state-forecasting or link-prediction task to each eligible world.
+    :param b: The bundle containing the observed worlds.
+    :param seed: The base random seed.
+    """
     posed = [_pose_task_to_world(w, seed + i) for i, w in enumerate(_unpack(b))]
     return _pack(w for w in posed if w is not None)
 
@@ -616,15 +636,20 @@ def _summary_row(index, sample, skill):
 
 
 @op("Dataset assembly")
-def dataset_assembly(
-    b: core.Bundle, *, min_skill: float = 0.1, seed: int = 0, path: str = "dataset.json"
-) -> pd.DataFrame:
+def dataset_assembly(b: core.Bundle, *, seed: int = 0, path: str = "dataset.json") -> pd.DataFrame:
+    """
+    Filters the relevant samples that are good enough for training and writes it to a JSON file.
+    :param b: The bundle containing the worlds with tasks and labels.
+    :param seed: The base random seed used by the baseline models.
+    :param path: The output JSON file path.
+    """
     samples, summary = [], []
 
     for i, world in enumerate(_unpack(b)):
         skill = _compute_skill(world, seed + i)
 
-        if skill is None or not skill > min_skill:
+        # Skip samples that do not have enough information for finding a solution with better chance than random guessing, within a certain margin.
+        if skill is None or not skill > 0.1:
             continue
 
         sample = _world_to_sample(world)
