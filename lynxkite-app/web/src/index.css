@@ -1060,17 +1060,15 @@ svg {
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   height: 40px;
-  padding: 0 14px 0 10px;
+  padding: 0 4px;
   font-size: 1rem;
   font-weight: 500;
   border-radius: 6px;
   background: var(--navy-800);
   color: white;
-  cursor: pointer;
   transition:
-    background 0.12s,
     transform 0.2s ease,
     opacity 0.2s ease,
     visibility 0s;
@@ -1084,6 +1082,97 @@ svg {
       visibility 0s 0.2s;
   }
 
+  .activity-autorun {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    cursor: pointer;
+    user-select: none;
+
+    &:hover {
+      background: var(--navy-700);
+    }
+
+    input {
+      appearance: none;
+      display: grid;
+      place-content: center;
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      border: 1.5px solid var(--accent);
+      border-radius: 4px;
+      background: transparent;
+      cursor: pointer;
+      transition:
+        background 0.12s,
+        border-color 0.12s;
+
+      &::before {
+        content: "";
+        width: 9px;
+        height: 5px;
+        margin-top: -2px;
+        border: solid var(--navy-800);
+        border-width: 0 0 2px 2px;
+        transform: rotate(-45deg) scale(0);
+        transition: transform 0.12s ease;
+      }
+
+      &:checked {
+        background: var(--accent);
+
+        &::before {
+          transform: rotate(-45deg) scale(1);
+        }
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+    }
+
+    &:hover input:not(:checked) {
+      background: var(--accent-fill);
+    }
+  }
+
+  .activity-home {
+    display: flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 6px;
+    border-radius: 6px;
+
+    &:hover {
+      background: var(--navy-700);
+    }
+
+    img {
+      height: 1.4em;
+    }
+  }
+
+  button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.12s;
+
+    &:hover {
+      background: var(--navy-700);
+    }
+  }
+
   svg {
     font-size: 22px;
     color: var(--accent);
@@ -1093,7 +1182,7 @@ svg {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding-left: 12px;
+    padding: 0 10px 0 12px;
     border-left: 1px solid var(--accent-line);
 
     progress {
@@ -1107,10 +1196,6 @@ svg {
       white-space: nowrap;
       color: oklch(85% 0.08 230);
     }
-  }
-
-  &:hover {
-    background: var(--navy-700);
   }
 }
 
@@ -1392,6 +1477,16 @@ svg {
     .search-result-path,
     .search-result-description {
       color: var(--text-muted);
+    }
+
+    .search-result-highlight {
+      background-color: color-mix(in oklch, var(--accent) 35%, transparent);
+      color: var(--rail-panel-fg);
+    }
+
+    .search-result.selected .search-result-highlight {
+      background-color: var(--navy-800);
+      color: white;
     }
 
     .search-result:hover:not(.selected) {
