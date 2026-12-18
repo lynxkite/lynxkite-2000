@@ -21,10 +21,11 @@ from . import ws_auth
 
 # The deployment-wide feed. Every other room is a workspace path and only shows that workspace.
 PROGRESS_ROOM = "progress"
-# Room name -> user label of each open connection (None when auth is off).
-_active_workspace_ws_connections: dict[str, list[str | None]] = {}
+_active_workspace_ws_connections: dict[str, int] = {}
 _progress_ydoc: pycrdt.Doc | None = None
 _run_started_at: dict[str, float] = {}
+# Who started the latest run of each workspace. Kept after the run, so finished runs show it too.
+_run_started_by: dict[str, str | None] = {}
 _progress_server: ProgressWebsocketServer | None = None
 
 
@@ -61,8 +62,9 @@ def get_progress_server() -> ProgressWebsocketServer | None:
     return _progress_server
 
 
-def reset_run_timer(room_name: str) -> None:
+def mark_run_started(room_name: str, started_by: str | None) -> None:
     _run_started_at[room_name] = time.monotonic()
+    _run_started_by[room_name] = started_by
 
 
 def mark_run_finished(room_name: str) -> None:
@@ -76,30 +78,31 @@ def _elapsed_seconds(room_name: str) -> float | None:
     return max(0.0, time.monotonic() - started)
 
 
-def _connected_workspace_rooms(server) -> list[tuple[str, Any]]:
+def _listed_workspace_rooms(server) -> list[tuple[str, Any]]:
+    # Workspaces someone has open, and running ones even if nobody has them open.
+    room_names = set(_active_workspace_ws_connections) | set(_run_started_at)
     return [
         (room_name, room)
-        for room_name in sorted(_active_workspace_ws_connections)
+        for room_name in sorted(room_names)
         if (room := server.rooms.get(room_name)) is not None
     ]
 
 
-def _connected_users(room_name: str) -> str | None:
-    users = sorted({u for u in _active_workspace_ws_connections.get(room_name, []) if u})
-    return ", ".join(users) or None
+def _update_workspace_ws_connection(room_name: str, delta: int) -> None:
+    count = _active_workspace_ws_connections.get(room_name, 0) + delta
+    if count <= 0:
+        _active_workspace_ws_connections.pop(room_name, None)
+    else:
+        _active_workspace_ws_connections[room_name] = count
 
 
-def on_workspace_connection_open(room_name: str, ws_server, user: str | None = None) -> None:
-    _active_workspace_ws_connections.setdefault(room_name, []).append(user)
+def on_workspace_connection_open(room_name: str, ws_server) -> None:
+    _update_workspace_ws_connection(room_name, +1)
     update_progress_workspaces(ws_server)
 
 
-def on_workspace_connection_close(room_name: str, ws_server, user: str | None = None) -> None:
-    connections = _active_workspace_ws_connections.get(room_name, [])
-    if user in connections:
-        connections.remove(user)
-    if not connections:
-        _active_workspace_ws_connections.pop(room_name, None)
+def on_workspace_connection_close(room_name: str, ws_server) -> None:
+    _update_workspace_ws_connection(room_name, -1)
     update_progress_workspaces(ws_server)
 
 
@@ -109,7 +112,7 @@ def update_progress_workspaces(ws_server, k8s_workspace_gpus: dict | None = None
     k8s_workspace_gpus = k8s_workspace_gpus or {}
     ws_map: pycrdt.Map = _progress_ydoc["workspaces"]
     entries_by_room: dict[str, str] = {}
-    for room_name, room in _connected_workspace_rooms(ws_server):
+    for room_name, room in _listed_workspace_rooms(ws_server):
         try:
             ws = workspace.Workspace.model_validate(room.ws.to_py())
             gpus = k8s_workspace_gpus.get(workspace_display_name(room_name))
@@ -119,7 +122,7 @@ def update_progress_workspaces(ws_server, k8s_workspace_gpus: dict | None = None
                 elapsed_seconds=_elapsed_seconds(room_name),
                 gpus=gpus,
             )
-            payload["user"] = _connected_users(room_name)
+            payload["user"] = _run_started_by.get(room_name)
             if room_name not in _run_started_at and payload["status"] not in (
                 "idle",
                 "done",
@@ -168,6 +171,7 @@ def update_progress_gpu_services(gpu_services_data: list) -> None:
 def delete_workspace_entry(name: str) -> None:
     _active_workspace_ws_connections.pop(name, None)
     _run_started_at.pop(name, None)
+    _run_started_by.pop(name, None)
     if _progress_ydoc is None:
         return
     ws_map: pycrdt.Map = _progress_ydoc["workspaces"]

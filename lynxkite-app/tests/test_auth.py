@@ -1,5 +1,7 @@
 import json
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pycrdt
 import pytest
@@ -7,7 +9,7 @@ import yaml
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 from jose.exceptions import JWTError
-from lynxkite_app import acl, auth, main, progress_crdt, ws_auth
+from lynxkite_app import acl, auth, crdt, main, progress_crdt, ws_auth
 from lynxkite_app.main import app
 from lynxkite_app.ws_auth import authenticate_websocket
 from pycrdt import (
@@ -25,7 +27,7 @@ client = TestClient(app)
 class FakeProvider:
     def verify(self, token: str) -> dict:
         if token == "ok":
-            return {"sub": "u1", "groups": ["lynxkite"]}
+            return {"sub": "u1", "name": "u1", "groups": ["lynxkite"]}
         raise JWTError("invalid token")
 
 
@@ -90,21 +92,15 @@ def test_ws_logged_in_user_can_write(auth_on, guest_acl):
     assert scope["lynxkite_user"]["sub"] == "u1"
 
 
-def test_ws_user_label_auth_off():
-    scope: dict = {}
-    assert authenticate_websocket(scope, "x.lynxkite.json") is False
-    assert ws_auth.user_label(scope) is None
+def test_user_label_auth_off():
+    assert auth.user_label_for({"sub": "user", "email": ""}) is None
 
 
-def test_ws_user_label_auth_on(auth_on, guest_acl):
-    scope: dict = {}
-    assert authenticate_websocket(scope, "x.lynxkite.json") is False
-    assert ws_auth.user_label(scope) == "Guest"
-    scope = {"query_string": b"access_token=ok"}
-    assert authenticate_websocket(scope, "x.lynxkite.json") is False
-    assert ws_auth.user_label(scope) == "u1"
-    scope["lynxkite_user"] = {"sub": "u1", "email": "a@b.c", "name": "Alice"}
-    assert ws_auth.user_label(scope) == "Alice"
+def test_user_label_auth_on(auth_on):
+    assert auth.user_label_for({}) == "Unknown"
+    assert auth.user_label_for({"sub": "u1", "email": "a@b.c", "name": "Alice"}) == "Alice"
+    # Keycloak leaves out "name" when the user has no first or last name.
+    assert auth.user_label_for({"sub": "u1", "email": "a@b.c"}) == "a@b.c"
 
 
 def test_ws_bad_token_rejected(auth_on, guest_acl):
@@ -376,3 +372,55 @@ def test_progress_ws_workspace_room_needs_only_workspace_read(auth_on, folder_on
             assert e.value.code == 4403
         with c.websocket_connect("/ws/progress/crdt/mine/a.lynxkite?access_token=ok") as ws:
             assert ws.receive_bytes()[0] == YMessageType.SYNC
+
+
+@pytest.fixture
+def recorded_runs(monkeypatch):
+    """Replaces workspace execution with recording who started each run."""
+    runs = []
+
+    async def fake_execute(name, ws_crdt, ws_pyd, *, delay=0, started_by=None):
+        runs.append((name, started_by))
+
+    monkeypatch.setattr(crdt, "execute", fake_execute)
+    return runs
+
+
+def test_ws_edit_attributes_run_to_editor(auth_on, guest_acl, tmp_path, monkeypatch, recorded_runs):
+    monkeypatch.chdir(tmp_path)
+    # Its Kubernetes lookups are slow and unrelated.
+    monkeypatch.setattr(crdt, "enterprise_backend", None)
+    doc = pycrdt.Doc()
+    doc["workspace"] = ws_map = pycrdt.Map()
+    with (
+        TestClient(app) as c,
+        c.websocket_connect("/ws/crdt/w.lynxkite?access_token=ok") as ws,
+    ):
+        ws.send_bytes(create_sync_message(doc))
+        while True:
+            msg = ws.receive_bytes()
+            if msg[:2] == bytes([YMessageType.SYNC, YSyncMessageType.SYNC_STEP2]):
+                pycrdt.handle_sync_message(msg[1:], doc)
+                break
+        before = doc.get_state()
+        ws_map["env"] = "edited"
+        ws.send_bytes(create_update_message(doc.get_update(before)))
+        deadline = time.monotonic() + 10
+        while not recorded_runs and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert recorded_runs == [("w.lynxkite", "u1")]
+
+
+def test_execute_workspace_attributes_run_to_caller(auth_on, guest_acl, monkeypatch, recorded_runs):
+    doc = pycrdt.Doc()
+    doc["workspace"] = ws_map = pycrdt.Map({"nodes": pycrdt.Array(), "edges": pycrdt.Array()})
+
+    async def fake_get_room(name):
+        return SimpleNamespace(ws=ws_map)
+
+    monkeypatch.setattr(crdt, "get_room", fake_get_room)
+    response = client.post(
+        "/api/execute_workspace?name=w.lynxkite", headers={"Authorization": "Bearer ok"}
+    )
+    assert response.status_code == 200
+    assert recorded_runs == [("w.lynxkite", "u1")]

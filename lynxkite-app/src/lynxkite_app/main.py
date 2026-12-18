@@ -374,12 +374,13 @@ async def export_workspace(req: dict, request: fastapi.Request):
 @app.post("/api/execute_workspace")
 async def execute_workspace(name: str, req: fastapi.Request):
     """Trigger and await the execution of a workspace."""
-    await auth.check_permission(req, "write", name)
+    user = await auth.check_permission(req, "write", name)
     if not workspace_paths.is_workspace_bundle(name):
         raise fastapi.HTTPException(status_code=404, detail="Workspace not found")
+    started_by = auth.user_label_for(user)
     room = await crdt.get_room(name)
     ws_pyd = workspace.Workspace.model_validate(room.ws.to_py())
-    await crdt.execute(name, room.ws, ws_pyd)
+    await crdt.execute(name, room.ws, ws_pyd, started_by=started_by)
 
 
 class SPAStaticFiles(StaticFiles):

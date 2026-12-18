@@ -93,18 +93,6 @@ class WriteFilteringChannel:
                 return message
 
 
-def user_label(scope: dict[str, Any]) -> str | None:
-    """Display name of the user on an accepted connection. None when auth is off."""
-    if not is_auth_enabled():
-        return None
-    user: acl.User = scope.get("lynxkite_user") or {}
-    for claim in ("name", "preferred_username", "email", "sub"):
-        value = user.get(claim)
-        if isinstance(value, str) and value:
-            return value
-    return "Guest"
-
-
 async def accept(scope: dict[str, Any], receive, send, room_path: str) -> bool:
     """Complete the WebSocket handshake after ACL checks. Return False if rejected."""
     message = await receive()

@@ -115,7 +115,7 @@ function Workspaces(props: {
       <thead>
         <tr>
           <th>Workspace</th>
-          <th>User</th>
+          <th>Started by</th>
           <th colSpan={2}>Progress</th>
           <th>GPUs</th>
           <th></th>
